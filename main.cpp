@@ -13,7 +13,7 @@ int main(int argc, char **argv)
     QApplication app(argc, argv);
     app.setOrganizationName(QStringLiteral("TomatoFocus"));
     app.setApplicationName(QStringLiteral("TomatoAlarm"));
-    app.setApplicationVersion(QStringLiteral("1.1.0"));
+    app.setApplicationVersion(QStringLiteral("1.2.0"));
     app.setQuitOnLastWindowClosed(false);
 
     // 单实例：锁文件放在与 Storage 相同的数据目录，支持测试环境变量覆盖。

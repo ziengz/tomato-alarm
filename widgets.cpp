@@ -5,6 +5,7 @@
 
 #include <QApplication>
 #include <QCursor>
+#include <QEnterEvent>
 #include <QFrame>
 #include <QGraphicsDropShadowEffect>
 #include <QGuiApplication>
@@ -1074,4 +1075,137 @@ void AskPopup::showSwitch(const QString &currentTask, const QString &suggestedTa
     placeAtBottomRight();
     show();
     raise();
+}
+/* ========================================================================== */
+/* ToastPopup                                                                 */
+/* ========================================================================== */
+
+ToastPopup::ToastPopup(QWidget *parent)
+    : QWidget(parent, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus)
+{
+    setAttribute(Qt::WA_TranslucentBackground, true);
+    setAttribute(Qt::WA_ShowWithoutActivating, true);
+    setFixedWidth(440);
+
+    auto *outer = new QVBoxLayout(this);
+    outer->setContentsMargins(14, 14, 14, 14);
+    outer->setSpacing(0);
+
+    m_card = new QFrame(this);
+    m_card->setObjectName(QStringLiteral("toastCard"));
+    auto *shadow = new QGraphicsDropShadowEffect(m_card);
+    shadow->setBlurRadius(28);
+    shadow->setOffset(0, 6);
+    shadow->setColor(QColor(60, 34, 22, 84));
+    m_card->setGraphicsEffect(shadow);
+    outer->addWidget(m_card);
+
+    auto *lay = new QVBoxLayout(m_card);
+    lay->setContentsMargins(20, 13, 20, 15);
+    lay->setSpacing(6);
+
+    auto *topRow = new QHBoxLayout;
+    topRow->setContentsMargins(0, 0, 0, 0);
+    topRow->setSpacing(7);
+    m_badge = new QLabel(m_card);
+    m_badge->setFixedSize(24, 24);
+    m_badge->setAlignment(Qt::AlignCenter);
+    m_eyebrow = new QLabel(m_card);
+    m_eyebrow->setStyleSheet(QStringLiteral("font-size:12px; font-weight:700; color:#C43F2B;"));
+    m_closeBtn = new QPushButton(QStringLiteral("×"), m_card);
+    m_closeBtn->setObjectName(QStringLiteral("toastClose"));
+    m_closeBtn->setFixedSize(24, 24);
+    m_closeBtn->setCursor(Qt::PointingHandCursor);
+    m_closeBtn->setToolTip(QStringLiteral("关闭提示"));
+    topRow->addWidget(m_badge);
+    topRow->addWidget(m_eyebrow);
+    topRow->addStretch(1);
+    topRow->addWidget(m_closeBtn);
+    lay->addLayout(topRow);
+
+    m_headline = new QLabel(m_card);
+    m_headline->setWordWrap(true);
+    m_headline->setFixedWidth(366);
+    m_headline->setStyleSheet(QStringLiteral("font-size:16px; font-weight:700; color:#2B2323;"));
+    lay->addWidget(m_headline);
+
+    m_body = new QLabel(m_card);
+    m_body->setWordWrap(true);
+    m_body->setFixedWidth(366);
+    m_body->setTextFormat(Qt::PlainText);
+    m_body->setStyleSheet(QStringLiteral("font-size:12px; color:#6B5A50;"));
+    lay->addWidget(m_body);
+
+    m_hideTimer = new QTimer(this);
+    m_hideTimer->setInterval(100);
+    m_hideTimer->setTimerType(Qt::CoarseTimer);
+    connect(m_hideTimer, &QTimer::timeout, this, [this]() {
+        if (m_hovered)
+            return;
+        m_leftMs -= 100;
+        if (m_leftMs <= 0)
+            dismiss();
+    });
+    connect(m_closeBtn, &QPushButton::clicked, this, &ToastPopup::dismiss);
+}
+
+void ToastPopup::showToast(const QString &eyebrow, const QString &headline, const QString &body,
+                           const QString &accentHex, const QString &badgeText, int durationMs)
+{
+    const QColor accent(accentHex);
+    const QString accentName = accent.name();
+    m_card->setStyleSheet(QStringLiteral("QFrame#toastCard { background: #FFFCF8; border: 1.5px solid %1; border-radius: 18px; }").arg(accentName));
+    m_badge->setText(badgeText);
+    m_badge->setStyleSheet(QStringLiteral("background: rgba(%1,%2,%3,0.14); color: %4; border-radius: 12px; font-size: 12px; font-weight: 800;")
+                               .arg(accent.red()).arg(accent.green()).arg(accent.blue()).arg(accentName));
+    m_eyebrow->setText(eyebrow);
+    m_eyebrow->setStyleSheet(QStringLiteral("font-size:12px; font-weight:700; color:%1;").arg(accentName));
+    m_headline->setText(headline);
+    m_body->setText(body);
+
+    m_leftMs = qMax(1500, durationMs);
+    m_hovered = false;
+    layout()->activate();
+    adjustSize();
+    placeAtBottomRight();
+    show();
+    raise();
+    m_hideTimer->start();
+}
+
+QString ToastPopup::headline() const
+{
+    return m_headline ? m_headline->text() : QString();
+}
+
+void ToastPopup::dismiss()
+{
+    m_hideTimer->stop();
+    if (!isVisible())
+        return;
+    hide();
+    emit dismissed();
+}
+
+void ToastPopup::enterEvent(QEnterEvent *event)
+{
+    m_hovered = true;
+    QWidget::enterEvent(event);
+}
+
+void ToastPopup::leaveEvent(QEvent *event)
+{
+    m_hovered = false;
+    QWidget::leaveEvent(event);
+}
+
+void ToastPopup::placeAtBottomRight()
+{
+    QScreen *scr = QGuiApplication::screenAt(QCursor::pos());
+    if (!scr)
+        scr = QGuiApplication::primaryScreen();
+    if (!scr)
+        return;
+    const QRect avail = scr->availableGeometry();
+    move(avail.right() - width() + 1 - 4, avail.bottom() - height() + 1 - 4);
 }

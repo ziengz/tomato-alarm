@@ -16,6 +16,7 @@ class QPainter;
 class QPropertyAnimation;
 class QPushButton;
 class QSpinBox;
+class QTimer;
 
 class ElidedLabel : public QLabel {
 public:
@@ -221,4 +222,36 @@ private:
     QPushButton *m_secondaryBtn = nullptr;
     QString m_modeBase;
     int m_countdownSec = 0;
+};
+
+// 右下角轻提示卡：番茄完成 / 静止画面提醒。不抢焦点、自动消失、鼠标悬停时暂停倒计时，
+// 也可点右上角 × 立即关闭。
+class ToastPopup : public QWidget {
+    Q_OBJECT
+public:
+    explicit ToastPopup(QWidget *parent = nullptr);
+    void showToast(const QString &eyebrow, const QString &headline, const QString &body,
+                   const QString &accentHex, const QString &badgeText, int durationMs = 6500);
+    QString headline() const;
+    void dismiss();
+
+signals:
+    void dismissed();
+
+protected:
+    void enterEvent(QEnterEvent *event) override;
+    void leaveEvent(QEvent *event) override;
+
+private:
+    void placeAtBottomRight();
+
+    QFrame *m_card = nullptr;
+    QLabel *m_badge = nullptr;
+    QLabel *m_eyebrow = nullptr;
+    QLabel *m_headline = nullptr;
+    QLabel *m_body = nullptr;
+    QPushButton *m_closeBtn = nullptr;
+    QTimer *m_hideTimer = nullptr;
+    int m_leftMs = 0;
+    bool m_hovered = false;
 };

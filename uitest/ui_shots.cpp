@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "sound.h"
 #include "theme.h"
 #include "widgets.h"
 
@@ -6,6 +7,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QFile>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QScrollArea>
@@ -138,6 +140,36 @@ int main(int argc, char **argv)
         pump(150);
         ask.grab().save(QDir(outDir).filePath(QStringLiteral("ask-switch.png")));
         ask.hide();
+    }
+
+    // 新增：右下角轻提示（番茄结束 / 静止画面提醒）
+    {
+        ToastPopup toast;
+        toast.showToast(QStringLiteral("番茄专注 · 本轮完成"),
+                        QStringLiteral("本次番茄已结束"),
+                        QStringLiteral("「学数学」· 25 分钟 专注完成，做得漂亮！起来伸个懒腰、喝口水，休息一下再开始下一轮。"),
+                        QStringLiteral("#E55743"), QStringLiteral("✓"), 7000);
+        pump(150);
+        toast.grab().save(QDir(outDir).filePath(QStringLiteral("toast-finish.png")));
+        toast.dismiss();
+        pump(80);
+        toast.showToast(QStringLiteral("番茄专注 · 静止提醒"),
+                        QStringLiteral("画面已经 3 分钟没有变化"),
+                        QStringLiteral("画面已经 3 分钟没动过了——是不是拿起手机了？把手机放远一点，「学数学」的倒计时还在等你。"),
+                        QStringLiteral("#C98A1E"), QStringLiteral("醒"), 8000);
+        pump(150);
+        toast.grab().save(QDir(outDir).filePath(QStringLiteral("toast-nudge.png")));
+        toast.dismiss();
+    }
+
+    // 导出本地合成的提示音 WAV，便于离线校验格式与音量（不参与界面截图）。
+    for (const QString &cue : QStringList{QStringLiteral("celebrate"), QStringLiteral("chime"),
+                                          QStringLiteral("marimba"), QStringLiteral("drop"),
+                                          QStringLiteral("musicbox"), QStringLiteral("nudge"),
+                                          QStringLiteral("warning"), QStringLiteral("ask")}) {
+        QFile f(QDir(outDir).filePath(QStringLiteral("wav-%1.wav").arg(cue)));
+        if (f.open(QIODevice::WriteOnly))
+            f.write(Sound::wavData(cue));
     }
 
     // 退出前避免会话记录被写入：直接用 _exit 风格跳过析构中的保存（本测试只为截图）

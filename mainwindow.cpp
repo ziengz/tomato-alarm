@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 
+#include "sound.h"
 #include "theme.h"
 
 #include <QAction>
@@ -83,6 +84,36 @@ bool writeAutoStart(bool enabled)
     return false;
 #endif
 }
+
+#ifdef Q_OS_WIN
+qint64 inputIdleMilliseconds()
+{
+    LASTINPUTINFO lii{};
+    lii.cbSize = sizeof(LASTINPUTINFO);
+    if (!GetLastInputInfo(&lii))
+        return 0;
+    const DWORD diff = GetTickCount() - lii.dwTime; // 32 位差值自动处理约 49.7 天的回绕
+    return qint64(diff);
+}
+
+QString processBaseNameForWindow(HWND hwnd)
+{
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (!pid)
+        return QString();
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h)
+        return QString();
+    wchar_t path[1024];
+    DWORD size = 1024;
+    QString name;
+    if (QueryFullProcessImageNameW(h, 0, path, &size))
+        name = QFileInfo(QString::fromWCharArray(path, int(size))).fileName().toLower();
+    CloseHandle(h);
+    return name;
+}
+#endif
 
 QLabel *makeLabel(const QString &text, const QString &objName = QString(), QWidget *parent = nullptr)
 {
@@ -228,6 +259,11 @@ MainWindow::MainWindow(bool startMinimized, QWidget *parent)
     m_tickTimer->setTimerType(Qt::CoarseTimer);
     connect(m_tickTimer, &QTimer::timeout, this, &MainWindow::onTick);
 
+    m_idleTimer = new QTimer(this);
+    m_idleTimer->setInterval(2000);
+    m_idleTimer->setTimerType(Qt::CoarseTimer);
+    connect(m_idleTimer, &QTimer::timeout, this, &MainWindow::onIdleNudgeCheck);
+
     m_dayTimer = new QTimer(this);
     m_dayTimer->setInterval(60000);
     connect(m_dayTimer, &QTimer::timeout, this, [this]() {
@@ -245,6 +281,9 @@ MainWindow::MainWindow(bool startMinimized, QWidget *parent)
     m_loading = false;
     refreshAll();
     m_dayTimer->start();
+
+    // 空闲时把本地合成的提示音预生成好，第一次触发不再有生成延迟。
+    QTimer::singleShot(1200, this, []() { Sound::warmUp(); });
 
     QTimer::singleShot(500, this, [this]() {
         if (!m_settings.guideSeen && isVisible() && m_stack->currentIndex() == 0)
@@ -324,6 +363,8 @@ void MainWindow::buildUi()
     m_askPopup = new AskPopup(this);
     connect(m_askPopup, &AskPopup::primaryRequested, this, &MainWindow::onAskPrimary);
     connect(m_askPopup, &AskPopup::secondaryRequested, this, &MainWindow::onAskSecondary);
+
+    m_toast = new ToastPopup(this);
 }
 
 QWidget *MainWindow::buildSidebar()
@@ -392,7 +433,7 @@ QWidget *MainWindow::buildSidebar()
     lay->addWidget(card);
     lay->addSpacing(8);
 
-    auto *ver = makeLabel(QStringLiteral("v1.1.0  ·  本地运行"), QStringLiteral("sideCardFoot"));
+    auto *ver = makeLabel(QStringLiteral("v1.2.0  ·  本地运行"), QStringLiteral("sideCardFoot"));
     ver->setAlignment(Qt::AlignCenter);
     lay->addWidget(ver);
     return side;
@@ -884,9 +925,31 @@ QWidget *MainWindow::buildSettingsPage()
                m_focusStepper, true);
 
         m_soundToggle = new ToggleSwitch;
-        addRow(cl, QStringLiteral("完成提示音"),
-               QStringLiteral("本轮结束时播放系统提示音，并发送一条托盘通知。"),
-               m_soundToggle, false);
+        addRow(cl, QStringLiteral("完成提醒与提示音"),
+               QStringLiteral("本轮结束时在右下角弹出「番茄已结束」提示卡，并播放所选提示音；同一开关也控制分心警告与静止提醒的提示音。"),
+               m_soundToggle, true);
+
+        auto *soundCtl = new QWidget;
+        auto *scLay = new QHBoxLayout(soundCtl);
+        scLay->setContentsMargins(0, 0, 0, 0);
+        scLay->setSpacing(8);
+        m_soundStyleBtn = new QPushButton(soundCtl);
+        m_soundStyleBtn->setObjectName(QStringLiteral("soundStyleBtn"));
+        m_soundStyleBtn->setMinimumWidth(150);
+        m_soundStyleBtn->setFixedHeight(36);
+        m_soundStyleBtn->setCursor(Qt::PointingHandCursor);
+        m_soundStyleBtn->setText(Sound::styleLabel(m_settings.soundStyle) + QStringLiteral("  ▾"));
+        m_soundStyleBtn->setToolTip(Sound::styleDesc(m_settings.soundStyle));
+        m_soundPreviewBtn = new QPushButton(QStringLiteral("试听"), soundCtl);
+        m_soundPreviewBtn->setObjectName(QStringLiteral("outlineBtn"));
+        m_soundPreviewBtn->setFixedHeight(36);
+        m_soundPreviewBtn->setMinimumWidth(66);
+        m_soundPreviewBtn->setCursor(Qt::PointingHandCursor);
+        scLay->addWidget(m_soundStyleBtn);
+        scLay->addWidget(m_soundPreviewBtn);
+        addRow(cl, QStringLiteral("提示音风格"),
+               QStringLiteral("全部由程序本地合成（不联网、不依赖外部音频文件），切换时会自动试听，也可以随时点「试听」。"),
+               soundCtl, false);
         lay->addWidget(card);
     }
 
@@ -926,6 +989,27 @@ QWidget *MainWindow::buildSettingsPage()
             QStringLiteral("footnote"));
         foot->setWordWrap(true);
         cl->addWidget(foot);
+        lay->addWidget(card);
+    }
+
+    // ---------- 静止画面提醒 ----------
+    {
+        auto cardPair = makeCard(QStringLiteral("静止画面提醒"),
+                                 QStringLiteral("专注时，如果同一个窗口画面长时间没有变化、键盘鼠标也没有操作（比如拿起手机忘了回来），会在右下角给一句鼓励并轻响一声；只提醒，不会关闭或暂停任何内容。"));
+        QFrame *card = cardPair.first;
+        QVBoxLayout *cl = cardPair.second;
+        m_idleNudgeToggle = new ToggleSwitch;
+        addRow(cl, QStringLiteral("启用静止画面提醒"),
+               QStringLiteral("只在专注计时进行中生效；暂停、分心警告或正在确认用途时不会触发。"),
+               m_idleNudgeToggle, true);
+
+        m_idleNudgeStepper = new NumberStepper;
+        m_idleNudgeStepper->setRange(1, 30);
+        m_idleNudgeStepper->setSingleStep(1);
+        m_idleNudgeStepper->setSuffix(QStringLiteral(" 分钟"));
+        addRow(cl, QStringLiteral("静止多久后提醒"),
+               QStringLiteral("窗口与标题保持不变、且键盘鼠标都没有操作达到该时长时提醒一次；之后每隔同样时长最多再提醒一次，任何一次操作或切换窗口都会重新计时。"),
+               m_idleNudgeStepper, false);
         lay->addWidget(card);
     }
 
@@ -990,7 +1074,7 @@ QWidget *MainWindow::buildSettingsPage()
         rl->addWidget(m_openDataBtn, 0, Qt::AlignVCenter);
         cl->addWidget(row);
         cl->addWidget(makeHLine());
-        auto *foot = makeLabel(QStringLiteral("番茄专注 v1.1.0 · 本地离线运行 · 不联网、不上传、不需要账号"), QStringLiteral("tinyHint"));
+        auto *foot = makeLabel(QStringLiteral("番茄专注 v1.2.0 · 本地离线运行 · 不联网、不上传、不需要账号"), QStringLiteral("tinyHint"));
         foot->setAlignment(Qt::AlignCenter);
         cl->addWidget(foot);
         lay->addWidget(card);
@@ -1079,6 +1163,45 @@ void MainWindow::connectSignals()
         if (m_loading) return;
         m_settings.soundEnabled = on;
         m_storage.saveSettings(m_settings);
+        if (m_soundStyleBtn)
+            m_soundStyleBtn->setEnabled(on);
+        if (m_soundPreviewBtn)
+            m_soundPreviewBtn->setEnabled(on);
+        if (!on)
+            Sound::stop();
+    });
+    connect(m_soundStyleBtn, &QPushButton::clicked, this, [this]() {
+        QMenu menu(this);
+        menu.setObjectName(QStringLiteral("styleMenu"));
+        for (const QString &id : Sound::styleIds()) {
+            const bool cur = (id == m_settings.soundStyle);
+            const QString label = Sound::styleLabel(id);
+            QAction *act = menu.addAction(cur ? QStringLiteral("✓  %1").arg(label) : QStringLiteral("　　%1").arg(label));
+            act->setData(id);
+        }
+        menu.setToolTipsVisible(true);
+        const QPoint below = m_soundStyleBtn->mapToGlobal(QPoint(0, m_soundStyleBtn->height() + 4));
+        QAction *chosen = menu.exec(QPoint(below.x(), below.y()));
+        if (!chosen)
+            return;
+        applySoundStyle(chosen->data().toString(), true);
+    });
+    connect(m_soundPreviewBtn, &QPushButton::clicked, this, [this]() {
+        Sound::preview(m_settings.soundStyle);
+    });
+    connect(m_idleNudgeToggle, &ToggleSwitch::toggled, this, [this](bool on) {
+        if (m_loading) return;
+        m_settings.idleNudgeEnabled = on;
+        m_storage.saveSettings(m_settings);
+        if (m_idleNudgeStepper)
+            m_idleNudgeStepper->setEnabled(on);
+        resetStillTracking();
+    });
+    connect(m_idleNudgeStepper, &NumberStepper::valueChanged, this, [this](int v) {
+        if (m_loading) return;
+        m_settings.idleNudgeMinutes = qBound(1, v, 30);
+        m_storage.saveSettings(m_settings);
+        resetStillTracking();
     });
     connect(m_minimizeToggle, &ToggleSwitch::toggled, this, [this](bool on) {
         if (m_loading) return;
@@ -1417,6 +1540,18 @@ void MainWindow::refreshRulesSummary()
     }
 }
 
+void MainWindow::applySoundStyle(const QString &styleId, bool withPreview)
+{
+    m_settings.soundStyle = Sound::normalizeStyle(styleId);
+    if (m_soundStyleBtn) {
+        m_soundStyleBtn->setText(Sound::styleLabel(m_settings.soundStyle) + QStringLiteral("  ▾"));
+        m_soundStyleBtn->setToolTip(Sound::styleDesc(m_settings.soundStyle));
+    }
+    m_storage.saveSettings(m_settings);
+    if (withPreview && m_settings.soundEnabled)
+        Sound::preview(m_settings.soundStyle);
+}
+
 void MainWindow::refreshSettingsUi()
 {
     if (!m_focusStepper)
@@ -1426,6 +1561,18 @@ void MainWindow::refreshSettingsUi()
     m_warnStepper->setValue(qBound(1, m_settings.warnMinutes, 30));
     m_guardToggle->setCheckedInstant(m_settings.guardEnabled);
     m_soundToggle->setCheckedInstant(m_settings.soundEnabled);
+    if (m_soundStyleBtn) {
+        m_settings.soundStyle = Sound::normalizeStyle(m_settings.soundStyle);
+        m_soundStyleBtn->setText(Sound::styleLabel(m_settings.soundStyle) + QStringLiteral("  ▾"));
+        m_soundStyleBtn->setToolTip(Sound::styleDesc(m_settings.soundStyle));
+        m_soundStyleBtn->setEnabled(m_settings.soundEnabled);
+        m_soundPreviewBtn->setEnabled(m_settings.soundEnabled);
+    }
+    if (m_idleNudgeToggle) {
+        m_idleNudgeToggle->setCheckedInstant(m_settings.idleNudgeEnabled);
+        m_idleNudgeStepper->setValue(qBound(1, m_settings.idleNudgeMinutes, 30));
+        m_idleNudgeStepper->setEnabled(m_settings.idleNudgeEnabled);
+    }
     m_minimizeToggle->setCheckedInstant(m_settings.minimizeToTray);
     m_closeToggle->setCheckedInstant(m_settings.closeToTray);
     m_autoStartToggle->setCheckedInstant(isAutoStartEnabled());
@@ -1698,6 +1845,9 @@ void MainWindow::startSession()
     }
 
     m_tickTimer->start();
+    resetStillTracking();
+    if (m_idleTimer)
+        m_idleTimer->start();
     updateInputLock();
     updatePrimaryButton();
     refreshRing();
@@ -1720,6 +1870,11 @@ void MainWindow::pauseSession()
     m_enforcing = false;
     m_pendingDistractCount = 0;
     m_tickTimer->stop();
+    if (m_idleTimer)
+        m_idleTimer->stop();
+    resetStillTracking();
+    if (m_toast)
+        m_toast->dismiss();
     stopGuard();
     updatePrimaryButton();
     refreshRing();
@@ -1739,6 +1894,9 @@ void MainWindow::resumeSession()
     m_hasSample = false;
     m_lastTickMs = QDateTime::currentMSecsSinceEpoch();
     m_tickTimer->start();
+    resetStillTracking();
+    if (m_idleTimer)
+        m_idleTimer->start();
     if (m_settings.guardEnabled)
         startGuardForSession();
     updatePrimaryButton();
@@ -1771,11 +1929,14 @@ void MainWindow::completeSession()
     finishSession(true);
     resetToIdle();
     if (m_settings.soundEnabled)
-        QApplication::beep();
-    if (m_tray)
-        m_tray->showMessage(QStringLiteral("番茄完成"),
-                            QStringLiteral("「%1」· %2，做得漂亮！").arg(completedName, Model::formatDurationCn(int(completedMs / 1000))),
-                            Theme::appIcon(), 3500);
+        Sound::playFinish(m_settings.soundStyle);
+    if (m_toast) {
+        m_toast->showToast(QStringLiteral("番茄专注 · 本轮完成"),
+                           QStringLiteral("本次番茄已结束"),
+                           QStringLiteral("「%1」· %2 专注完成，做得漂亮！起来伸个懒腰、喝口水，休息一下再开始下一轮。")
+                               .arg(completedName, Model::formatDurationCn(int(completedMs / 1000))),
+                           QStringLiteral("#E55743"), QStringLiteral("✓"), 7000);
+    }
 }
 
 void MainWindow::finishSession(bool completed)
@@ -1801,6 +1962,9 @@ void MainWindow::finishSession(bool completed)
 void MainWindow::resetToIdle()
 {
     m_tickTimer->stop();
+    if (m_idleTimer)
+        m_idleTimer->stop();
+    resetStillTracking();
     stopGuard();
     if (m_popup)
         m_popup->hide();
@@ -1905,6 +2069,97 @@ void MainWindow::onTick()
         return;
     }
     refreshRing();
+}
+
+/* ========================================================================== */
+/* 静止画面提醒（专注射时长时间停留在同一画面且无键鼠输入）                    */
+/* ========================================================================== */
+
+void MainWindow::resetStillTracking()
+{
+    m_stillHwnd = 0;
+    m_stillTitle.clear();
+    m_stillSinceMs = 0;
+    m_lastNudgeMs = 0;
+    m_nudgeCount = 0;
+}
+
+void MainWindow::onIdleNudgeCheck()
+{
+    if (m_state != TimerState::Running || !m_settings.idleNudgeEnabled)
+        return;
+    // 分心警告 / 待确认弹窗 / 强制关闭进行中时，不叠加静止提醒。
+    if (m_guardWarning || m_enforcing || m_askKind != AskKind::None || (m_popup && m_popup->isVisible())
+        || (m_askPopup && m_askPopup->isVisible())) {
+        resetStillTracking();
+        return;
+    }
+#ifdef Q_OS_WIN
+    const HWND fg = GetForegroundWindow();
+    if (!fg) {
+        resetStillTracking();
+        return;
+    }
+    wchar_t titleBuf[512];
+    const int len = GetWindowTextW(fg, titleBuf, 512);
+    const QString title = QString::fromWCharArray(titleBuf, qMax(0, len)).trimmed();
+    const QString proc = processBaseNameForWindow(fg);
+    const QString selfProc = QFileInfo(QCoreApplication::applicationFilePath()).fileName().toLower();
+
+    // 桌面 / 任务栏 / 开始菜单 / 锁屏 / 本软件自身 不算「停在某个应用画面」。
+    static const QStringList kShellProcs = {
+        QStringLiteral("explorer.exe"), QStringLiteral("searchhost.exe"), QStringLiteral("searchapp.exe"),
+        QStringLiteral("startmenuexperiencehost.exe"), QStringLiteral("shellexperiencehost.exe"),
+        QStringLiteral("lockapp.exe"), QStringLiteral("applicationframehost.exe"), QStringLiteral("textinputhost.exe"),
+    };
+    if (proc.isEmpty() || proc == selfProc || kShellProcs.contains(proc)) {
+        resetStillTracking();
+        return;
+    }
+
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const quintptr fgKey = reinterpret_cast<quintptr>(fg);
+    if (m_stillHwnd != fgKey || m_stillTitle != title) {
+        m_stillHwnd = fgKey;
+        m_stillTitle = title;
+        m_stillSinceMs = now;
+        return; // 刚切到新画面，从下一个 2 秒周期开始累计
+    }
+
+    const qint64 thresholdMs = qint64(qBound(1, m_settings.idleNudgeMinutes, 30)) * 60000;
+    const qint64 idleMs = inputIdleMilliseconds();
+    qint64 stillMs = now - m_stillSinceMs;
+    if (idleMs > 0)
+        stillMs = qMin(stillMs, idleMs); // 只要动过键盘或鼠标，静止时长就按输入空闲时间重新算
+    if (stillMs < thresholdMs)
+        return;
+    if (m_lastNudgeMs > 0 && now - m_lastNudgeMs < thresholdMs)
+        return;
+
+    m_lastNudgeMs = now;
+    ++m_nudgeCount;
+    showIdleNudge();
+#endif
+}
+
+void MainWindow::showIdleNudge()
+{
+    const int mins = qBound(1, m_settings.idleNudgeMinutes, 30);
+    const QString taskShort = Model::shortTaskName(m_sessionName, 8);
+    const QString lines[] = {
+        QStringLiteral("画面已经 %1 分钟没动过了——是不是拿起手机了？把手机放远一点，「%2」的倒计时还在等你。"),
+        QStringLiteral("别让屏幕替你发呆。回来吧，「%2」这一轮还没结束，剩下的时间我们接着走。"),
+        QStringLiteral("专注最怕的不是难题，而是顺手点开的那一下。深呼吸，回到「%2」，从下一分钟重新开始。"),
+        QStringLiteral("你已经在这个画面停了 %1 分钟。伸个懒腰、喝口水，然后把注意力带回「%2」。"),
+    };
+    const QString body = lines[qAbs(m_nudgeCount - 1) % 4].arg(QString::number(mins), taskShort);
+    if (m_toast) {
+        m_toast->showToast(QStringLiteral("番茄专注 · 静止提醒"),
+                           QStringLiteral("画面已经 %1 分钟没有变化").arg(mins), body,
+                           QStringLiteral("#C98A1E"), QStringLiteral("醒"), 8000);
+    }
+    if (m_settings.soundEnabled)
+        Sound::playNudge();
 }
 
 GuardTarget MainWindow::targetFromSample(const GuardSample &sample) const
@@ -2057,12 +2312,14 @@ void MainWindow::handleGuardSample(const GuardSample &sample)
             m_askKind = AskKind::Ambiguous;
             m_askSample = sample;
             m_askCountdownSec = 10;
+            if (m_toast)
+                m_toast->dismiss();
             if (m_askPopup) {
                 m_askPopup->showAmbiguous(m_sessionName, sample.displayForPopup());
                 m_askPopup->setCountdown(m_askCountdownSec);
             }
             if (m_settings.soundEnabled)
-                QApplication::beep();
+                Sound::playAsk();
             setPill(m_guardPill, QStringLiteral("待确认"), QStringLiteral("#F7EDD9"), QStringLiteral("#946515"), 24, 11, 10);
             refreshRing();
             refreshGuardPolicyUi();
@@ -2105,12 +2362,14 @@ void MainWindow::handleGuardSample(const GuardSample &sample)
             m_askKind = AskKind::Switch;
             m_askSample = sample;
             m_askCountdownSec = 12;
+            if (m_toast)
+                m_toast->dismiss();
             if (m_askPopup) {
                 m_askPopup->showSwitch(m_sessionName, sample.suggestedTask, sample.suggestedLabel, sample.displayForPopup());
                 m_askPopup->setCountdown(m_askCountdownSec);
             }
             if (m_settings.soundEnabled)
-                QApplication::beep();
+                Sound::playAsk();
             setPill(m_guardPill, QStringLiteral("待切换"), QStringLiteral("#F3ECFA"), QStringLiteral("#7A4BA8"), 24, 11, 10);
             refreshRing();
             refreshGuardPolicyUi();
@@ -2175,11 +2434,13 @@ void MainWindow::activateWarning(const GuardSample &sample)
         return;
     }
     ++m_warningShowCount;
+    if (m_toast)
+        m_toast->dismiss();
     if (m_popup)
         m_popup->showFor(m_sessionName, sample.displayForPopup(), remMs, m_warningShowCount - 1);
     m_lastTickMs = QDateTime::currentMSecsSinceEpoch();
     if (m_settings.soundEnabled)
-        QApplication::beep();
+        Sound::playWarning();
     setPill(m_guardPill, QStringLiteral("分心警告"), QStringLiteral("#FCE2DC"), QStringLiteral("#C03727"), 24, 11, 10);
     refreshRing();
     refreshGuardPolicyUi();
@@ -2322,6 +2583,7 @@ void MainWindow::switchSessionTask(const QString &newTask, const QString &label)
     m_ambiguousStreak = 0;
     m_postTrustCooldownUntilMs = 0;
     m_lastTickMs = QDateTime::currentMSecsSinceEpoch();
+    resetStillTracking();
     if (m_popup)
         m_popup->hide();
     if (m_askPopup)
@@ -2543,6 +2805,11 @@ void MainWindow::quitApplication()
     }
     m_tickTimer->stop();
     m_dayTimer->stop();
+    if (m_idleTimer)
+        m_idleTimer->stop();
+    if (m_toast)
+        m_toast->dismiss();
+    Sound::stop();
     stopGuard();
     if (m_popup)
         m_popup->hide();

@@ -5,7 +5,7 @@ TEMPLATE = app
 TARGET = TomatoAlarm
 
 DEFINES += UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
-win32: LIBS += -luser32 -lshell32 -lole32 -loleaut32 -luuid -lpsapi -ladvapi32 -lversion
+win32: LIBS += -luser32 -lshell32 -lole32 -loleaut32 -luuid -lpsapi -ladvapi32 -lversion -lwinmm
 
 INCLUDEPATH += $$PWD
 
@@ -17,7 +17,8 @@ SOURCES += \
     theme.cpp \
     classifier.cpp \
     guard_service.cpp \
-    widgets.cpp
+    widgets.cpp \
+    sound.cpp
 
 HEADERS += \
     mainwindow.h \
@@ -26,7 +27,8 @@ HEADERS += \
     theme.h \
     classifier.h \
     guard_service.h \
-    widgets.h
+    widgets.h \
+    sound.h
 
 msvc {
     QMAKE_CFLAGS_RELEASE += /O2 /utf-8

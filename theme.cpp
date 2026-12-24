@@ -302,6 +302,21 @@ QPushButton#askGhostBtn {
 QPushButton#askGhostBtn:hover { background: #F8F1E8; border-color: #CDBDAE; }
 QPushButton#askGhostBtn:pressed { background: #F2E8DC; }
 
+QPushButton#toastClose {
+    background: transparent; color: #9A8A7F; border: none; border-radius: 12px;
+    font-size: 15px; font-weight: 600; padding: 0;
+}
+QPushButton#toastClose:hover { background: #F3E9DF; color: #2B2323; }
+QPushButton#toastClose:pressed { background: #EADFD3; }
+
+QPushButton#soundStyleBtn {
+    background: #FFFDF9; color: #4A3D37; border: 1px solid #DCCFC1; border-radius: 11px;
+    padding: 0 14px; font-size: 13px; font-weight: 600; text-align: left;
+}
+QPushButton#soundStyleBtn:hover { background: #F8F1E8; border-color: #CDBDAE; }
+QPushButton#soundStyleBtn:pressed { background: #F2E8DC; }
+QPushButton#soundStyleBtn:disabled { color: #B4A79D; background: #F8F3EC; border-color: #ECE3D9; }
+
 QFrame#segContainer { background: #ECE2D6; border: none; border-radius: 18px; }
 QPushButton#segTab {
     background: transparent; color: #837267; border: none; border-radius: 15px;

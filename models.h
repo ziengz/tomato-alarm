@@ -28,6 +28,9 @@ struct AppSettings {
     bool minimizeToTray = true;
     bool closeToTray = true;
     bool soundEnabled = true;
+    QString soundStyle = QStringLiteral("celebrate"); // 完成提示音风格：celebrate/chime/marimba/drop/musicbox
+    bool idleNudgeEnabled = true;                     // 静止画面提醒（专注时长时间停在同一画面）
+    int idleNudgeMinutes = 3;                         // 静止多久后提醒（1-30 分钟）
     bool guideSeen = false;
     QStringList trustedRules;
     QStringList blockedRules;

@@ -88,6 +88,11 @@ private:
     void stopGuard();
     QString currentIdleTaskName() const;
 
+    // ---------- 静止画面提醒 ----------
+    void onIdleNudgeCheck();
+    void resetStillTracking();
+    void showIdleNudge();
+
     // ---------- 守护状态机 ----------
     GuardTarget targetFromSample(const GuardSample &sample) const;
     static bool sameTarget(const GuardTarget &a, const GuardTarget &b);
@@ -110,6 +115,7 @@ private:
     void onFocusDefaultChanged(int minutes);
     void onWarnMinutesChanged(int minutes);
     void onGuardToggled(bool on);
+    void applySoundStyle(const QString &styleId, bool withPreview);
     void editRules();
     void resetGuide();
 
@@ -192,6 +198,10 @@ private:
     NumberStepper *m_warnStepper = nullptr;
     ToggleSwitch *m_guardToggle = nullptr;
     ToggleSwitch *m_soundToggle = nullptr;
+    QPushButton *m_soundStyleBtn = nullptr;
+    QPushButton *m_soundPreviewBtn = nullptr;
+    ToggleSwitch *m_idleNudgeToggle = nullptr;
+    NumberStepper *m_idleNudgeStepper = nullptr;
     ToggleSwitch *m_autoStartToggle = nullptr;
     ToggleSwitch *m_minimizeToggle = nullptr;
     ToggleSwitch *m_closeToggle = nullptr;
@@ -214,11 +224,20 @@ private:
 
     QTimer *m_tickTimer = nullptr;
     QTimer *m_dayTimer = nullptr;
+    QTimer *m_idleTimer = nullptr;
+
+    // 静止画面提醒状态
+    quintptr m_stillHwnd = 0;
+    QString m_stillTitle;
+    qint64 m_stillSinceMs = 0;
+    qint64 m_lastNudgeMs = 0;
+    int m_nudgeCount = 0;
 
     // 守护状态
     GuardService *m_guard = nullptr;
     WarningPopup *m_popup = nullptr;
     AskPopup *m_askPopup = nullptr;
+    ToastPopup *m_toast = nullptr;
     enum class AskKind { None, Ambiguous, Switch };
     AskKind m_askKind = AskKind::None;
     GuardSample m_askSample;

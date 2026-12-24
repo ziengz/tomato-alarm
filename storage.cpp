@@ -88,6 +88,11 @@ AppSettings Storage::loadSettings() const
     s.minimizeToTray = ini.value(QStringLiteral("system/minimizeToTray"), true).toBool();
     s.closeToTray = ini.value(QStringLiteral("system/closeToTray"), true).toBool();
     s.soundEnabled = ini.value(QStringLiteral("timer/soundEnabled"), true).toBool();
+    s.soundStyle = ini.value(QStringLiteral("timer/soundStyle"), QStringLiteral("celebrate")).toString().trimmed().toLower();
+    if (s.soundStyle.isEmpty())
+        s.soundStyle = QStringLiteral("celebrate");
+    s.idleNudgeEnabled = ini.value(QStringLiteral("timer/idleNudgeEnabled"), true).toBool();
+    s.idleNudgeMinutes = qBound(1, ini.value(QStringLiteral("timer/idleNudgeMinutes"), 3).toInt(), 30);
     s.guideSeen = ini.value(QStringLiteral("ui/guideSeen"), false).toBool();
     s.trustedRules = cleanedRules(ini.value(QStringLiteral("guard/trustedRules")).toStringList());
     s.blockedRules = cleanedRules(ini.value(QStringLiteral("guard/blockedRules")).toStringList());
@@ -99,6 +104,9 @@ void Storage::saveSettings(const AppSettings &s) const
     QSettings ini(settingsPath(), QSettings::IniFormat);
     ini.setValue(QStringLiteral("timer/defaultFocusMin"), qBound(1, s.defaultFocusMin, 180));
     ini.setValue(QStringLiteral("timer/soundEnabled"), s.soundEnabled);
+    ini.setValue(QStringLiteral("timer/soundStyle"), s.soundStyle);
+    ini.setValue(QStringLiteral("timer/idleNudgeEnabled"), s.idleNudgeEnabled);
+    ini.setValue(QStringLiteral("timer/idleNudgeMinutes"), qBound(1, s.idleNudgeMinutes, 30));
     ini.setValue(QStringLiteral("guard/warnMinutes"), qBound(1, s.warnMinutes, 30));
     ini.setValue(QStringLiteral("guard/enabled"), s.guardEnabled);
     ini.setValue(QStringLiteral("guard/trustedRules"), cleanedRules(s.trustedRules));
